@@ -66,16 +66,26 @@ def mock_request_ip():
 	original_cookie_manager = getattr(frappe.local, "cookie_manager", None)
 	mock_request = MagicMock()
 	mock_request.headers = MagicMock()
-	mock_request.headers.get = lambda key: "127.0.0.1" if key == "X-Forwarded-For" else None
+	mock_request.headers.get = lambda key, default=None: (
+		"127.0.0.1" if key == "X-Forwarded-For" else default
+	)
 	mock_request.remote_addr = "127.0.0.1"
 	mock_request.path = "/api/method/beam.beam.scan.user_login.scan_login"
 	frappe.local.request = mock_request
 	frappe.local.cookie_manager = CookieManager()
-	yield mock_request
-	if original_request is not None:
-		frappe.local.request = original_request
-	if original_cookie_manager is not None:
-		frappe.local.cookie_manager = original_cookie_manager
+	try:
+		yield mock_request
+	finally:
+		if original_request is None:
+			if hasattr(frappe.local, "request"):
+				delattr(frappe.local, "request")
+		else:
+			frappe.local.request = original_request
+		if original_cookie_manager is None:
+			if hasattr(frappe.local, "cookie_manager"):
+				delattr(frappe.local, "cookie_manager")
+		else:
+			frappe.local.cookie_manager = original_cookie_manager
 
 
 def test_scan_login_rejects_when_not_allowed(beam_settings, scan_login_user, mock_request_ip):

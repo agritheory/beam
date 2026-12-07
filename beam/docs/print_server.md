@@ -50,7 +50,7 @@ pytest beam/beam/tests/test_printer_cups_integration.py
 
 Locally, the integration tests use system cupsd on `:631` (user in `lpadmin`). Admin calls go through the Unix socket — HTTP to `127.0.0.1:631` hangs on `addPrinter`. Device URIs stay on `127.0.0.1` so cupsd can reach the mock printers.
 
-CI builds and runs `ghcr.io/agritheory/beam-cups:sha-<git-sha>` as a workflow service published on host port **1631** (`BEAM_CUPS_HOST` / `BEAM_CUPS_PORT`). The container reaches mocks via the runner IP / `host.docker.internal`. Override with `BEAM_CUPS_SAME_HOST=1|0` or `BEAM_CUPS_MOCK_HOST=<ip>`. Optional: `CUPS_ADMIN_USER`, `CUPS_ADMIN_PASSWORD` (defaults match `cups/.env.example`).
+CI builds and runs `ghcr.io/agritheory/beam-cups:sha-<git-sha>` as a workflow service published on host port **1631** (`BEAM_CUPS_HOST` / `BEAM_CUPS_PORT`). The container reaches mocks via the runner IP / `host.docker.internal`. Override with `BEAM_CUPS_SAME_HOST=1|0` or `BEAM_CUPS_MOCK_HOST=<ip>`. Optional: `CUPS_ADMIN_USER`, `CUPS_ADMIN_PASSWORD` (defaults match `print-server/.env.example`).
 
 Pure logic tests run without CUPS. Integration tests use `test_utils.printers` mock servers (TCP raw + IPP) plus real pycups/CUPS queue creation.
 

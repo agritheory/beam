@@ -50,8 +50,8 @@ jobs:
         id: build
         uses: docker/build-push-action@v6
         with:
-          context: cups/cups
-          file: cups/cups/Containerfile
+          context: print-server/cups
+          file: print-server/cups/Containerfile
           push: true
           build-args: |
             CUPS_ADMIN_USER=${{ steps.creds.outputs.user }}

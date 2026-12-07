@@ -56,6 +56,16 @@ def require_cups():
 				Please contact your system manager to enable this by installing pycups!"""
 			)
 		)
+	# A directory named cups on the app path (the container files) imports as a
+	# namespace package and hides pycups, which is the module that has setServer.
+	if not hasattr(cups, "setServer"):
+		location = getattr(cups, "__path__", None) or getattr(cups, "__file__", "cups")
+		frappe.throw(
+			_(
+				"Python loaded {0} as cups, which is not pycups. "
+				"Rename that directory so it does not sit on the app path, then install pycups."
+			).format(location)
+		)
 	return cups
 
 

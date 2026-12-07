@@ -46,26 +46,8 @@ def print_by_server(
 	if not cups:
 		frappe.throw(frappe._("CUPS is not installed on this server"))
 	try:
-		conn = cups_connection(print_settings.server_ip, print_settings.port)
 		if print_format.raw_printing == 1:
-			output = ""
-			# using a custom jinja environment so we don't have to use frappe's formatting
-			methods, filters = get_jinja_hooks()
-			e = Environment(undefined=DebugUndefined)
-			e.globals.update(get_safe_globals())
-			e.filters.update(
-				{
-					"json": frappe.as_json,
-					"len": len,
-					"int": frappe.utils.data.cint,
-					"str": frappe.utils.data.cstr,
-					"flt": frappe.utils.data.flt,
-				}
-			)
-			if methods:
-				e.globals.update(methods)
-			template = e.from_string(print_format.raw_commands)
-			output = template.render(doc=doc)
+			output = render_raw_commands(print_format.raw_commands, doc)
 			if not file_path:
 				# use this path for testing, it will be available from the public server with the file name
 				# file_path = f"{get_bench_path()}/sites{get_files_path()[1:]}/{name}{random_string(10).upper()}.txt"
@@ -86,9 +68,47 @@ def print_by_server(
 			if not file_path:
 				file_path = os.path.join("/", "tmp", f"frappe-pdf-{frappe.generate_hash()}.pdf")
 				output.write(open(file_path, "wb"))
-		conn.printFile(print_settings.printer_name, file_path, name, {})
+		deliver_print_file(print_settings, file_path, name)
+	except OSError as e:
+		if (
+			"ContentNotFoundError" in e.message
+			or "ContentOperationNotPermittedError" in e.message
+			or "UnknownContentError" in e.message
+			or "RemoteHostClosedError" in e.message
+		):
+			frappe.throw(frappe._("PDF generation failed"))
+	except cups.IPPError:
+		frappe.throw(frappe._("Printing failed"))
+
+
+def render_raw_commands(raw_commands, doc) -> str:
+	"""Render a RAW print format the same way a full server print does."""
+	methods = get_jinja_hooks()[0]
+	environment = Environment(undefined=DebugUndefined)
+	environment.globals.update(get_safe_globals())
+	environment.filters.update(
+		{
+			"json": frappe.as_json,
+			"len": len,
+			"int": frappe.utils.data.cint,
+			"str": frappe.utils.data.cstr,
+			"flt": frappe.utils.data.flt,
+		}
+	)
+	if methods:
+		environment.globals.update(methods)
+	template = environment.from_string(raw_commands)
+	return template.render(doc=doc)
+
+
+def deliver_print_file(print_settings, file_path, job_name):
+	if not cups:
+		frappe.throw(frappe._("CUPS is not installed on this server"))
+	try:
+		conn = cups_connection(print_settings.server_ip, print_settings.port)
+		conn.printFile(print_settings.printer_name, file_path, job_name, {})
 		frappe.msgprint(
-			f"{name } printing on {print_settings.printer_name}", alert=True, indicator="green"
+			f"{job_name} printing on {print_settings.printer_name}", alert=True, indicator="green"
 		)
 	except OSError as e:
 		if (
@@ -100,6 +120,14 @@ def print_by_server(
 			frappe.throw(frappe._("PDF generation failed"))
 	except cups.IPPError:
 		frappe.throw(frappe._("Printing failed"))
+
+
+def print_zpl(printer_setting, zpl, job_name):
+	"""Send already-rendered ZPL to a network printer."""
+	print_settings = frappe.get_doc("Network Printer Settings", printer_setting)
+	file_path = os.path.join("/", "tmp", f"frappe-zpl-{frappe.generate_hash()}.txt")
+	Path(file_path).write_text(zpl)
+	deliver_print_file(print_settings, file_path, job_name)
 
 
 @frappe.whitelist()
