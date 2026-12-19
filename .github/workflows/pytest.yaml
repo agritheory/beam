@@ -3,18 +3,10 @@ name: Pytest CI
 on:
   push:
     branches:
-      - version-14
       - version-15
   pull_request:
     branches:
-      - version-14
       - version-15
-env:
-    BRANCH_NAME: ${{ github.base_ref || github.ref_name }}
-
-# concurrency:
-#   group: develop-cloud_storage-${{ github.event.number }}
-#   cancel-in-progress: true
 
 jobs:
   build-cups:
@@ -64,111 +56,71 @@ jobs:
 
   tests:
     needs: build-cups
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/agritheory/test_utils:v15-mariadb11
     permissions:
       contents: read
       packages: read
       pull-requests: write
-    strategy:
-      matrix:
-        os: [ubuntu-24.04]
-      fail-fast: false
     name: Server
     env:
       CUPS_ADMIN_USER: ${{ needs.build-cups.outputs.cups_admin_user }}
       CUPS_ADMIN_PASSWORD: ${{ needs.build-cups.outputs.cups_admin_password }}
-      BEAM_CUPS_HOST: 127.0.0.1
-      BEAM_CUPS_PORT: "1631"
-      BENCH_ROOT: /home/runner/frappe-bench
+      BEAM_CUPS_HOST: cups
+      BEAM_CUPS_PORT: "631"
+      BENCH_ROOT: /opt/bench
+      DB_HOST: mariadb
+      DB_PORT: "3306"
+      DB_ROOT_PASSWORD: root
+      FRAPPE_REDIS_CACHE: redis://redis:6379
+      FRAPPE_REDIS_QUEUE: redis://redis:6379
 
     services:
       mariadb:
-        image: mariadb:10.6
+        image: mariadb:11.8
         env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: YES
-          MYSQL_ROOT_PASSWORD: 'admin'
-        ports:
-          - 3306:3306
-        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -padmin" --health-interval=5s --health-timeout=2s --health-retries=3
+          MARIADB_ROOT_PASSWORD: root
+        command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
 
       redis:
         image: redis:7
-        ports:
-          - 6379:6379
-        options: --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=2s --health-retries=3
+        options: --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=2s --health-retries=10
 
       cups:
         image: ${{ needs.build-cups.outputs.image }}
         credentials:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-        ports:
-          - 1631:631
         options: >-
-          --add-host=host.docker.internal:host-gateway
           --health-cmd="bash -c 'echo > /dev/tcp/127.0.0.1/631'"
           --health-interval=5s
           --health-timeout=3s
           --health-retries=12
 
     steps:
-      - name: Clone
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 18
-          check-latest: true
-          cache: 'yarn'  # Replaces `Get yarn cache directory path` and `yarn-cache` steps
-
-      - name: Add to Hosts
-        if: ${{ !env.ACT }}
-        run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
-
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/setup.py', '**/setup.cfg') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-            ${{ runner.os }}-
-
-      - name: Install Poetry
-        uses: snok/install-poetry@v1
-
-      - name: Install JS Dependencies
-        run: yarn --prefer-offline
-
-      - name: Install App Dependencies
-        run: bash ${{ github.workspace }}/.github/helper/install_dependencies.sh
-
-      - name: Install Bench Site and Apps
-        env:
-          MYSQL_HOST: 'localhost'
-          MYSQL_PWD: 'admin'
-          BRANCH_NAME: ${{ env.BRANCH_NAME}}
+      - name: Restore site
         run: |
-          bash ${{ github.workspace }}/.github/helper/install.sh
+          /opt/bench/ci/prepare.sh
+          echo "127.0.0.1 test_site" >> /etc/hosts
+
+      - name: Install Beam
+        run: bash "$GITHUB_WORKSPACE/.github/helper/install_from_image.sh"
 
       - name: Run Tests
-        working-directory: ${{ env.BENCH_ROOT }}
+        shell: bash
+        working-directory: /opt/bench/apps/beam
         env:
-          POETRY_VIRTUALENVS_CREATE: "false"
           BEAM_TEST_TELEMETRY: "true"
           BEAM_TEST_STACK_DUMP_SECONDS: "60"
         run: |
-          set -o pipefail
-          source env/bin/activate
-          cd apps/beam
-          poetry install
-          pytest --cov=beam --cov-report=xml --cov-report=term-missing:skip-covered --disable-warnings -s | tee pytest-coverage.txt
+          # CUPS connects back to mock printers on the job container's network address.
+          export BEAM_CUPS_MOCK_HOST="$(hostname -I | awk '{print $1}')"
+          runuser -u frappe -- /opt/bench/env/bin/python -m pytest \
+            --cov=beam --cov-report=xml --cov-report=term-missing:skip-covered --disable-warnings -s | tee pytest-coverage.txt
 
       - name: Pytest coverage comment
         if: ${{ !env.ACT }}
